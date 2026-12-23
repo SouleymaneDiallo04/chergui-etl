@@ -1,0 +1,15 @@
+# Villes suivies. Coordonnées WGS84 (centre-ville).
+# `coastal` sert seulement à l'analyse : le Chergui frappe surtout là où il est inhabituel.
+cities:
+  - {slug: casablanca,  name: Casablanca,  name_ar: الدار البيضاء, region: Casablanca-Settat,              lat: 33.5731, lon: -7.5898,  coastal: true}
+  - {slug: rabat,       name: Rabat,       name_ar: الرباط,        region: Rabat-Salé-Kénitra,             lat: 34.0209, lon: -6.8416,  coastal: true}
+  - {slug: tanger,      name: Tanger,      name_ar: طنجة,          region: Tanger-Tétouan-Al Hoceïma,      lat: 35.7595, lon: -5.8340,  coastal: true}
+  - {slug: agadir,      name: Agadir,      name_ar: أكادير,        region: Souss-Massa,                    lat: 30.4278, lon: -9.5981,  coastal: true}
+  - {slug: laayoune,    name: Laâyoune,    name_ar: العيون,        region: Laâyoune-Sakia El Hamra,        lat: 27.1253, lon: -13.1625, coastal: true}
+  - {slug: dakhla,      name: Dakhla,      name_ar: الداخلة,       region: Dakhla-Oued Ed-Dahab,           lat: 23.6848, lon: -15.9580, coastal: true}
+  - {slug: fes,         name: Fès,         name_ar: فاس,           region: Fès-Meknès,                     lat: 34.0181, lon: -5.0078,  coastal: false}
+  - {slug: meknes,      name: Meknès,      name_ar: مكناس,         region: Fès-Meknès,                     lat: 33.8935, lon: -5.5473,  coastal: false}
+  - {slug: marrakech,   name: Marrakech,   name_ar: مراكش,         region: Marrakech-Safi,                 lat: 31.6295, lon: -7.9811,  coastal: false}
+  - {slug: beni-mellal, name: Béni Mellal, name_ar: بني ملال,      region: Béni Mellal-Khénifra,           lat: 32.3373, lon: -6.3498,  coastal: false}
+  - {slug: oujda,       name: Oujda,       name_ar: وجدة,          region: Oriental,                       lat: 34.6814, lon: -1.9086,  coastal: false}
+  - {slug: errachidia,  name: Errachidia,  name_ar: الرشيدية,      region: Drâa-Tafilalet,                 lat: 31.9314, lon: -4.4247,  coastal: false}
