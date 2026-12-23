@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: core
+    description: Tables remplies par l'ingestion Python (`chergui run`), une ligne par ville et par jour.
+    schema: core
+    tables:
+      - name: cities
+        description: Les 12 villes suivies, chargées depuis config/cities.yaml.
+      - name: daily_weather
+        description: Mesures journalières ERA5 (Open-Meteo), nettoyées et chargées sans doublon.
+        loaded_at_field: "day::timestamp"
+        freshness:
+          # L'archive ERA5 a environ 6 jours de retard : au-delà de 9, l'ingestion a manqué un passage.
+          warn_after: {count: 9, period: day}
+          error_after: {count: 15, period: day}

@@ -6,3 +6,8 @@ __pycache__/
 .env
 data/
 build/
+warehouse/target/
+warehouse/logs/
+warehouse/dbt_packages/
+warehouse/.user.yml
+logs/

@@ -34,6 +34,34 @@ jobs:
       - run: ruff format --check .
       - run: pytest -v
 
+  warehouse:
+    # De bout en bout sur de vraies données : 10 ans d'Agadir depuis l'API, puis dbt build
+    # (modèles + 38 tests, dont la détection du record du 11 août 2023).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: chergui
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci -d chergui"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/chergui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - run: chergui init-db
+      - run: chergui run --city agadir --start 2015-01-01 --end 2024-12-31 --no-raw-files
+      - run: chergui transform
+      - run: chergui episodes --top 5
+
   docker:
     runs-on: ubuntu-latest
     steps:

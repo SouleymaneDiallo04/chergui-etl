@@ -79,4 +79,4 @@ def test_failed_run_is_journaled(pg_conn, agadir_payload):
 
 def test_migrations_are_replayable(pg_conn):
     load.apply_migrations(pg_conn, SQL_DIR)
-    assert load.apply_migrations(pg_conn, SQL_DIR) == ["001_schema.sql", "002_views.sql"]
+    assert load.apply_migrations(pg_conn, SQL_DIR) == ["001_schema.sql", "003_transformations_in_dbt.sql"]

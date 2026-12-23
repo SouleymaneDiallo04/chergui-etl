@@ -1,4 +1,4 @@
-"""Ligne de commande : chergui init-db | run | episodes | runs."""
+"""Ligne de commande : chergui init-db | run | transform | episodes | runs."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import date
 
 import psycopg
 
-from . import load, pipeline
+from . import load, pipeline, warehouse
 from .config import RAW_DIR, SQL_DIR, database_url, load_cities
 
 
@@ -68,15 +68,26 @@ def cmd_episodes(args: argparse.Namespace) -> int:
     with _connect() as conn:
         rows = conn.execute(
             """
-            SELECT city, start_day, end_day, n_days, peak_tmax_c, peak_anomaly_c, driest_rh_pct
-            FROM core.v_chergui_episodes
-            ORDER BY peak_anomaly_c DESC, n_days DESC
+            SELECT c.city_name, e.start_day, e.end_day, e.n_days, e.peak_tmax_c, e.peak_anomaly_c, e.driest_rh_pct
+            FROM marts.fct_chergui_episodes e
+            JOIN marts.dim_city c USING (city_key)
+            ORDER BY e.peak_anomaly_c DESC, e.n_days DESC
             LIMIT %s
             """,
             (args.top,),
         ).fetchall()
     _print_table(rows, ["ville", "début", "fin", "jours", "tmax °C", "écart °C", "HR min %"])
     return 0
+
+
+def cmd_transform(args: argparse.Namespace) -> int:
+    dbt_args = ["build"]
+    if args.select:
+        dbt_args += ["--select", args.select]
+    ok = warehouse.run_dbt(dbt_args)
+    if ok and args.freshness:
+        ok = warehouse.run_dbt(["source", "freshness"])
+    return 0 if ok else 1
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -115,6 +126,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--full-refresh", action="store_true", help="recharge tout l'historique")
     p_run.add_argument("--no-raw-files", action="store_true", help="n'écrit pas les réponses JSON sur disque")
     p_run.set_defaults(func=cmd_run)
+
+    p_tr = sub.add_parser("transform", help="construit et teste l'entrepôt dbt (seeds, modèles, tests)")
+    p_tr.add_argument("--select", help="sélection dbt, par exemple marts+ ou fct_daily_weather")
+    p_tr.add_argument("--freshness", action="store_true", help="vérifie aussi la fraîcheur des sources")
+    p_tr.set_defaults(func=cmd_transform)
 
     p_ep = sub.add_parser("episodes", help="épisodes de Chergui les plus marqués")
     p_ep.add_argument("--top", type=int, default=15)

@@ -1,0 +1,88 @@
+version: 2
+
+models:
+  - name: dim_city
+    description: Dimension ville.
+    columns:
+      - name: city_key
+        description: Clé de substitution (md5 du slug).
+        data_tests: [unique, not_null]
+      - name: city_slug
+        data_tests: [unique, not_null]
+      - name: exposure
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['côte', 'intérieur']}
+
+  - name: dim_date
+    description: Calendrier continu, de la première mesure à J+16.
+    columns:
+      - name: date_key
+        description: Date au format AAAAMMJJ.
+        data_tests: [unique, not_null]
+      - name: season
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['hiver', 'printemps', 'été', 'automne']}
+
+  - name: fct_daily_weather
+    description: >
+      Fait central, une ligne par ville et par jour : mesures, écart au climat normal de la ville
+      pour ce jour de l'année, et verdict de chacun des trois critères du Chergui.
+    columns:
+      - name: weather_day_key
+        data_tests: [unique, not_null]
+      - name: city_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_city'), field: city_key}
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_date'), field: date_key}
+      - name: tmax_c
+        description: Température maximale à 2 m (°C).
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: -25, max_value: 55}
+      - name: rh_min_pct
+        description: Humidité relative minimale du jour (%).
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+      - name: wind_dir_deg
+        description: Direction dominante d'où vient le vent (°, 0 = nord, 90 = est).
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 359.999}
+      - name: tmax_anomaly_c
+        description: tmax moins la médiane de référence de la ville pour ce jour de l'année.
+        data_tests: [not_null]
+      - name: is_chergui
+        description: Vrai si les trois critères de la règle sont réunis.
+        data_tests: [not_null]
+
+  - name: fct_chergui_episodes
+    description: Épisodes de Chergui, jours consécutifs dans une même ville.
+    columns:
+      - name: episode_key
+        data_tests: [unique, not_null]
+      - name: city_key
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_city'), field: city_key}
+      - name: n_days
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 1, max_value: 60}
+
+  - name: mart_chergui_monthly
+    description: Jours de Chergui par ville et par mois, pour le tableau de bord.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_slug, year, month]

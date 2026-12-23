@@ -5,9 +5,10 @@ COPY pyproject.toml README.md ./
 COPY chergui ./chergui
 COPY config ./config
 COPY sql ./sql
+COPY warehouse ./warehouse
 RUN pip install --no-cache-dir .
 
-# Le paquet lit config/ et sql/ relativement à la racine du projet.
+# Le paquet lit config/, sql/ et warehouse/ relativement à la racine du projet.
 ENV PYTHONPATH=/app
 ENTRYPOINT ["python", "-m", "chergui"]
 CMD ["run"]

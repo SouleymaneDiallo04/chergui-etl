@@ -1,0 +1,16 @@
+# Les valeurs viennent de DATABASE_URL : la commande `chergui transform` les découpe
+# en variables CHERGUI_PG*. Aucun secret n'est écrit ici.
+chergui:
+  target: default
+  outputs:
+    default:
+      type: postgres
+      host: "{{ env_var('CHERGUI_PGHOST') }}"
+      port: "{{ env_var('CHERGUI_PGPORT', '5432') | as_number }}"
+      user: "{{ env_var('CHERGUI_PGUSER') }}"
+      password: "{{ env_var('CHERGUI_PGPASSWORD') }}"
+      dbname: "{{ env_var('CHERGUI_PGDATABASE') }}"
+      sslmode: "{{ env_var('CHERGUI_PGSSLMODE', 'prefer') }}"
+      schema: analytics
+      threads: 4
+      connect_timeout: 20

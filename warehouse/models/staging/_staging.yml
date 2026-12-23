@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_cities
+    description: Villes, colonnes renommées.
+    columns:
+      - name: city_slug
+        data_tests: [unique, not_null]
+      - name: latitude
+        data_tests:
+          - value_between:
+              arguments: {min_value: 20, max_value: 36}
+      - name: longitude
+        data_tests:
+          - value_between:
+              arguments: {min_value: -18, max_value: 0}
+
+  - name: stg_daily_weather
+    description: Mesures journalières telles que chargées.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_slug, day]
+    columns:
+      - name: city_slug
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('stg_cities'), field: city_slug}
+      - name: day
+        data_tests: [not_null]
