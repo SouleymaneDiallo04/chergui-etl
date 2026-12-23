@@ -25,6 +25,7 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.5"]
 # Entraînement et suivi des expériences ; la prédiction n'en a pas besoin.
 train = ["mlflow>=3.1", "matplotlib>=3.9"]
+stream = ["confluent-kafka>=2.6"]
 
 [project.scripts]
 chergui = "chergui.cli:main"

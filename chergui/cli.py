@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 from datetime import date
+from pathlib import Path
 
 import psycopg
 
@@ -90,13 +91,15 @@ def cmd_transform(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def cmd_train(_: argparse.Namespace) -> int:
+def cmd_train(args: argparse.Namespace) -> int:
     from .ml.features import build_features, load_daily
     from .ml.train import train_and_maybe_promote
 
     with _connect() as conn:
         features = build_features(load_daily(conn))
     r = train_and_maybe_promote(features)
+    if args.decision_file:
+        Path(args.decision_file).write_text(r["decision"], encoding="utf-8")
     m = r["metrics"]
     print(f"Modèle {r['model_kind']}, version {r['version']} : {r['decision']}")
     champion = r["champion_test_bss_mean"]
@@ -187,6 +190,49 @@ def cmd_bulletin(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_stream_produce(args: argparse.Namespace) -> int:
+    from .stream import produce_forever
+
+    produce_forever(load_cities(), interval_s=args.interval, once=args.once)
+    return 0
+
+
+def cmd_stream_consume(args: argparse.Namespace) -> int:
+    from .stream import consume_forever
+
+    n = consume_forever(max_messages=args.max_messages, idle_timeout_s=args.idle_timeout)
+    print(f"{n} messages traités")
+    return 0
+
+
+def cmd_notify(args: argparse.Namespace) -> int:
+    from .alerts import send_alert
+
+    send_alert(args.text)
+    return 0
+
+
+def cmd_model(args: argparse.Namespace) -> int:
+    import os
+
+    from .ml import registry
+
+    repo = args.repo or os.environ.get("CHERGUI_MODEL_REPO")
+    if not repo:
+        print("Indiquer --repo ou CHERGUI_MODEL_REPO.")
+        return 1
+    token = os.environ.get("HF_TOKEN")
+    if args.action == "pull":
+        found = registry.pull_champion(repo, token)
+        print(f"Champion v{registry.champion_version()} récupéré" if found else "Aucun champion publié pour l'instant")
+        return 0
+    if not token:
+        print("HF_TOKEN est nécessaire pour publier.")
+        return 1
+    print("Publié :", registry.push_champion(repo, token))
+    return 0
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     with _connect() as conn:
         rows = conn.execute(
@@ -242,7 +288,26 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_bulletin
     )
 
-    sub.add_parser("train", help="entraîne, évalue et promeut le modèle de prévision").set_defaults(func=cmd_train)
+    p_sp = sub.add_parser("stream-produce", help="publie les conditions courantes sur Kafka")
+    p_sp.add_argument("--interval", type=int, default=900, help="secondes entre deux passages")
+    p_sp.add_argument("--once", action="store_true", help="un seul passage")
+    p_sp.set_defaults(func=cmd_stream_produce)
+    p_sc = sub.add_parser("stream-consume", help="écrit le flux en base et lève les alertes")
+    p_sc.add_argument("--max-messages", type=int, help="s'arrête après ce nombre de messages")
+    p_sc.add_argument("--idle-timeout", type=float, help="s'arrête après ce nombre de secondes sans message")
+    p_sc.set_defaults(func=cmd_stream_consume)
+    p_no = sub.add_parser("notify", help="envoie un message sur le webhook d'alerte")
+    p_no.add_argument("text")
+    p_no.set_defaults(func=cmd_notify)
+
+    p_mo = sub.add_parser("model", help="récupère ou publie le champion sur le Hugging Face Hub")
+    p_mo.add_argument("action", choices=["pull", "push"])
+    p_mo.add_argument("--repo", help="dépôt du Hub ; sinon CHERGUI_MODEL_REPO")
+    p_mo.set_defaults(func=cmd_model)
+
+    p_train = sub.add_parser("train", help="entraîne, évalue et promeut le modèle de prévision")
+    p_train.add_argument("--decision-file", help="écrit « promu » ou « rejeté » dans ce fichier")
+    p_train.set_defaults(func=cmd_train)
 
     p_ep = sub.add_parser("episodes", help="épisodes de Chergui les plus marqués")
     p_ep.add_argument("--top", type=int, default=15)

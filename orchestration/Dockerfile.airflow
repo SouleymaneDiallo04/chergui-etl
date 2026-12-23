@@ -1,0 +1,10 @@
+# Airflow et la plateforme dans deux environnements Python séparés : dbt, scikit-learn et MLflow
+# ne doivent pas entrer en conflit avec les contraintes de version d'Airflow.
+FROM apache/airflow:3.4.1-python3.12
+
+USER root
+COPY --chown=airflow:root . /opt/chergui
+RUN python -m venv /opt/chergui-venv && chown -R airflow:root /opt/chergui-venv
+
+USER airflow
+RUN /opt/chergui-venv/bin/pip install --no-cache-dir -e "/opt/chergui[train]"

@@ -1,0 +1,47 @@
+name: Réentraînement hebdomadaire
+
+on:
+  schedule:
+    - cron: "0 5 * * 1" # lundi, avant le pipeline quotidien
+  workflow_dispatch:
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CHERGUI_MODEL_REPO: ${{ vars.CHERGUI_MODEL_REPO }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[train]"
+      - name: Champion en place (sert de référence)
+        run: chergui model pull
+      - name: Entraînement et comparaison sur la même période de test
+        run: chergui train --decision-file decision.txt
+      - name: Publication si le candidat gagne
+        run: |
+          if [ "$(cat decision.txt)" = "promu" ]; then chergui model push; else echo "Champion conservé"; fi
+      - name: Historique MLflow de ce passage
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlflow-${{ github.run_id }}
+          path: |
+            mlflow.db
+            mlruns/
+          retention-days: 90
+      - name: Alerte en cas d'échec
+        if: failure()
+        env:
+          CHERGUI_ALERT_WEBHOOK: ${{ secrets.CHERGUI_ALERT_WEBHOOK }}
+        run: chergui notify "Échec du réentraînement ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
