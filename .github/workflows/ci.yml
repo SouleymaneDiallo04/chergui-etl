@@ -25,8 +25,8 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/chergui_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
@@ -37,6 +37,6 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker build -t chergui-etl .
       - run: docker run --rm chergui-etl --help
