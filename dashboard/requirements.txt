@@ -1,0 +1,5 @@
+streamlit>=1.40
+psycopg[binary]>=3.1
+pandas>=2.1
+altair>=5
+huggingface_hub>=0.30
