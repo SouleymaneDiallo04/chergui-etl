@@ -14,3 +14,12 @@ sources:
           # L'archive ERA5 a environ 6 jours de retard : au-delà de 9, l'ingestion a manqué un passage.
           warn_after: {count: 9, period: day}
           error_after: {count: 15, period: day}
+
+  - name: forecast
+    description: Prévisions Open-Meteo du jour et probabilités du modèle (`chergui forecast`, `chergui predict`).
+    schema: forecast
+    tables:
+      - name: daily_forecasts
+        description: Une ligne par jour d'émission, ville et jour visé (J-3 à J+7).
+      - name: ml_predictions
+        description: Probabilité de Chergui à J+1, J+2 et J+3 donnée par le modèle champion.

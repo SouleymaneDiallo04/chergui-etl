@@ -9,3 +9,6 @@ data
 warehouse/target
 warehouse/logs
 warehouse/dbt_packages
+mlflow.db
+mlruns
+mlartifacts

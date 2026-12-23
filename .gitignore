@@ -11,3 +11,7 @@ warehouse/logs/
 warehouse/dbt_packages/
 warehouse/.user.yml
 logs/
+mlflow.db
+mlruns/
+mlartifacts/
+models/

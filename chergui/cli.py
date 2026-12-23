@@ -1,4 +1,4 @@
-"""Ligne de commande : chergui init-db | run | transform | episodes | runs."""
+"""Ligne de commande de la plateforme : `chergui --help` liste les sous-commandes."""
 
 from __future__ import annotations
 
@@ -90,6 +90,103 @@ def cmd_transform(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_train(_: argparse.Namespace) -> int:
+    from .ml.features import build_features, load_daily
+    from .ml.train import train_and_maybe_promote
+
+    with _connect() as conn:
+        features = build_features(load_daily(conn))
+    r = train_and_maybe_promote(features)
+    m = r["metrics"]
+    print(f"Modèle {r['model_kind']}, version {r['version']} : {r['decision']}")
+    champion = r["champion_test_bss_mean"]
+    print(
+        f"BSS moyen sur le test : candidat {r['candidate_test_bss_mean']:.3f}"
+        + ("" if champion is None else f", champion en place {champion:.3f}")
+    )
+    rows = []
+    for h in (1, 2, 3):
+        rows.append(
+            (
+                f"J+{h}",
+                f"{m[f'test_bss_h{h}']:.3f}",
+                f"{m[f'test_persistence_bss_h{h}']:.3f}",
+                f"{m[f'test_pr_auc_h{h}']:.3f}",
+                f"{m[f'test_climatology_pr_auc_h{h}']:.3f}",
+                f"{m[f'test_roc_auc_h{h}']:.3f}",
+                f"{m[f'test_precision_h{h}']:.2f}",
+                f"{m[f'test_recall_h{h}']:.2f}",
+                m[f"test_n_events_h{h}"],
+            )
+        )
+    _print_table(
+        rows,
+        ["horizon", "BSS", "BSS persist.", "PR-AUC", "PR-AUC clim.", "ROC-AUC", "précision", "rappel", "événements"],
+    )
+    print("Variables les plus utiles (J+1) :", ", ".join(i["feature"] for i in r["importance"]))
+    return 0
+
+
+def cmd_forecast(args: argparse.Namespace) -> int:
+    from .extract import build_session
+    from .live import run_forecasts
+
+    cities = load_cities()
+    with _connect() as conn:
+        n = run_forecasts(conn, cities, build_session())
+    print(f"{n} jours de prévision enregistrés pour {len(cities)} villes")
+    return 0
+
+
+def cmd_predict(_: argparse.Namespace) -> int:
+    from .live import today_in_morocco
+    from .ml.predict import predict_today
+
+    issued_on = today_in_morocco()
+    with _connect() as conn:
+        out = predict_today(conn, issued_on)
+    top = out.sort_values("probability", ascending=False).head(8)
+    _print_table(
+        [
+            (r.city_slug, f"J+{r.horizon}", r.target_day, f"{r.probability:.1%}", "oui" if r.alert else "non")
+            for r in top.itertuples()
+        ],
+        ["ville", "échéance", "jour visé", "probabilité", "alerte"],
+    )
+    return 0
+
+
+def cmd_monitor(args: argparse.Namespace) -> int:
+    from .ml.monitor import PSI_ALERT, drift_report
+
+    with _connect() as conn:
+        r = drift_report(conn, window_days=args.window)
+    if r["insufficient"]:
+        print(f"{r['n_live_days']} jour(s) de prédictions sur la période : il en faut 7 pour mesurer une dérive.")
+        return 0
+    worst = sorted(r["psi"].items(), key=lambda kv: kv[1], reverse=True)[:6]
+    _print_table([(k, f"{v:.3f}", "dérive" if v > PSI_ALERT else "") for k, v in worst], ["variable", "PSI", ""])
+    print(f"{r['n_live_rows']} situations observées ; variables en dérive : {', '.join(r['drifted']) or 'aucune'}")
+    return 2 if r["drifted"] and args.fail_on_drift else 0
+
+
+def cmd_bulletin(_: argparse.Namespace) -> int:
+    from .bulletin import gather_facts, store_bulletin, write_bulletin
+    from .live import today_in_morocco
+
+    issued_on = today_in_morocco()
+    with _connect() as conn:
+        facts = gather_facts(conn, issued_on)
+        b = write_bulletin(facts)
+        store_bulletin(conn, issued_on, facts, b)
+    origin = f"Mistral ({b.llm_model}), tentative {b.attempts}" if b.source == "mistral" else "modèle de phrases"
+    print(f"Bulletin du {issued_on} — {origin}")
+    if b.rejected:
+        print("Chiffres refusés lors des tentatives :", ", ".join(b.rejected))
+    print("\n[fr]", b.text_fr, "\n\n[ar]", b.text_ar)
+    return 0
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     with _connect() as conn:
         rows = conn.execute(
@@ -131,6 +228,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--select", help="sélection dbt, par exemple marts+ ou fct_daily_weather")
     p_tr.add_argument("--freshness", action="store_true", help="vérifie aussi la fraîcheur des sources")
     p_tr.set_defaults(func=cmd_transform)
+
+    sub.add_parser("forecast", help="enregistre la prévision Open-Meteo du jour (J-3 à J+7)").set_defaults(
+        func=cmd_forecast
+    )
+    sub.add_parser("predict", help="probabilités de Chergui à J+1..J+3 avec le champion").set_defaults(func=cmd_predict)
+    p_mon = sub.add_parser("monitor", help="mesure la dérive des conditions vues en production")
+    p_mon.add_argument("--window", type=int, default=30, help="jours examinés")
+    p_mon.add_argument("--fail-on-drift", action="store_true", help="code de sortie 2 en cas de dérive")
+    p_mon.set_defaults(func=cmd_monitor)
+
+    sub.add_parser("bulletin", help="rédige le bulletin du jour (Mistral, chiffres contrôlés)").set_defaults(
+        func=cmd_bulletin
+    )
+
+    sub.add_parser("train", help="entraîne, évalue et promeut le modèle de prévision").set_defaults(func=cmd_train)
 
     p_ep = sub.add_parser("episodes", help="épisodes de Chergui les plus marqués")
     p_ep.add_argument("--top", type=int, default=15)

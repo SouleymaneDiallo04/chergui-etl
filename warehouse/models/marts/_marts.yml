@@ -86,3 +86,29 @@ models:
       - unique_combination:
           arguments:
             columns: [city_slug, year, month]
+
+  - name: fct_chergui_outlook
+    description: Annonces du jour, ville par ville, de J à J+7 (règle sur prévision numérique et probabilité du modèle).
+    columns:
+      - name: outlook_key
+        data_tests: [unique, not_null]
+      - name: lead_days
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 7}
+      - name: ml_probability
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 1}
+
+  - name: fct_forecast_verification
+    description: Chaque annonce confrontée à l'observation ERA5, une fois celle-ci disponible.
+    columns:
+      - name: outlook_key
+        data_tests: [unique, not_null]
+
+  - name: mart_forecast_skill
+    description: Qualité mesurée en conditions réelles, par échéance.
+    columns:
+      - name: lead_days
+        data_tests: [unique, not_null]
