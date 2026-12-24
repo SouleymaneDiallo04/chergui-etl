@@ -62,6 +62,20 @@ jobs:
       - run: chergui transform
       - run: chergui episodes --top 5
 
+  airflow:
+    # Le DAG se charge dans Airflow 3.4 et son graphe est celui attendu (sans lancer les tâches).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: >-
+          pip install "apache-airflow==3.4.1" pytest
+          --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt"
+      - run: airflow db migrate
+      - run: pytest -v orchestration/tests
+
   docker:
     runs-on: ubuntu-latest
     steps:
