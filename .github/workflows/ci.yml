@@ -29,10 +29,54 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,train]"
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -v
+
+  warehouse:
+    # De bout en bout sur de vraies données : 10 ans d'Agadir depuis l'API, puis dbt build
+    # (modèles + 38 tests, dont la détection du record du 11 août 2023).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: chergui
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci -d chergui"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/chergui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - run: chergui init-db
+      - run: chergui run --city agadir --start 2015-01-01 --end 2024-12-31 --no-raw-files
+      - run: chergui transform
+      - run: chergui episodes --top 5
+
+  airflow:
+    # Le DAG se charge dans Airflow 3.4 et son graphe est celui attendu (sans lancer les tâches).
+    runs-on: ubuntu-latest
+    env:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: >-
+          pip install "apache-airflow==3.4.1" pytest
+          --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt"
+      - run: airflow db migrate
+      - run: pytest -v orchestration/tests
 
   docker:
     runs-on: ubuntu-latest

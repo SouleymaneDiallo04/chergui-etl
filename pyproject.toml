@@ -14,16 +14,24 @@ dependencies = [
     "pandas>=2.1",
     "psycopg[binary]>=3.1",
     "pyyaml>=6.0",
+    "dbt-core>=1.10,<1.11",
+    "dbt-postgres>=1.9,<1.10",
+    "scikit-learn>=1.6",
+    "joblib>=1.4",
+    "huggingface_hub>=0.30",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
+# Entraînement et suivi des expériences ; la prédiction n'en a pas besoin.
+train = ["mlflow>=3.1", "matplotlib>=3.9"]
+stream = ["confluent-kafka>=2.6"]
 
 [project.scripts]
 chergui = "chergui.cli:main"
 
 [tool.setuptools]
-packages = ["chergui"]
+packages = ["chergui", "chergui.ml"]
 
 [tool.ruff]
 line-length = 120
@@ -31,6 +39,11 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+# `data` est le module local du tableau de bord, pas le dossier de données (absent du dépôt).
+known-first-party = ["chergui"]
+known-local-folder = ["data"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

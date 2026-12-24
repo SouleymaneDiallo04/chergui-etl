@@ -1,0 +1,49 @@
+name: Pipeline quotidien
+
+# Le même enchaînement que le DAG Airflow (orchestration/dags/chergui_daily.py), sur la base Neon.
+on:
+  schedule:
+    - cron: "30 6 * * *" # 7 h 30 au Maroc
+  workflow_dispatch:
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      CHERGUI_ALERT_WEBHOOK: ${{ secrets.CHERGUI_ALERT_WEBHOOK }}
+      CHERGUI_MODEL_REPO: ${{ vars.CHERGUI_MODEL_REPO }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e .
+      - name: Schéma
+        run: chergui init-db
+      - name: Observations ERA5 (incrémental)
+        run: chergui run --no-raw-files
+      - name: Prévision du jour
+        run: chergui forecast
+      - name: Entrepôt dbt et ses tests
+        run: chergui transform --freshness
+      - name: Champion publié
+        run: chergui model pull
+      - name: Probabilités du jour
+        run: chergui predict
+      - name: Vérification des annonces passées
+        run: chergui transform --select "fct_chergui_outlook+"
+      - name: Dérive
+        run: chergui monitor
+      - name: Bulletin
+        run: chergui bulletin
+      - name: Alerte en cas d'échec
+        if: failure()
+        run: chergui notify "Échec du pipeline Chergui ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

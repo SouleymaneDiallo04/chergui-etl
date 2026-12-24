@@ -1,0 +1,54 @@
+name: Déploiement
+
+on:
+  push:
+    branches: [main]
+    paths: ["dashboard/**", "warehouse/**", "scripts/deploy_space.py", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install "huggingface_hub>=0.30"
+      - name: Space Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CHERGUI_SPACE: ${{ vars.CHERGUI_SPACE }}
+          CHERGUI_MODEL_REPO: ${{ vars.CHERGUI_MODEL_REPO }}
+          DATABASE_URL_READONLY: ${{ secrets.DATABASE_URL_READONLY }}
+        run: python scripts/deploy_space.py
+
+  dbt-docs:
+    # Documentation dbt (modèles, colonnes, tests, lignage) publiée sur GitHub Pages.
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e .
+      - name: Génération
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL_READONLY }}
+        run: |
+          python -c "from chergui.warehouse import run_dbt; raise SystemExit(0 if run_dbt(['docs', 'generate', '--static']) else 1)"
+          mkdir -p _site && cp warehouse/target/static_index.html _site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: pages
+        uses: actions/deploy-pages@v4

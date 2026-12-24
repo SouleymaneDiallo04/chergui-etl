@@ -1,0 +1,35 @@
+name: chergui
+version: "1.0.0"
+config-version: 2
+profile: chergui
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages", "logs"]
+
+vars:
+  # Période de référence du climat « normal » : fixe, pour qu'une anomalie ne change pas
+  # quand on ajoute des données récentes.
+  climatology_start: "2015-01-01"
+  climatology_end: "2024-12-31"
+  # Demi-largeur de la fenêtre glissante autour du jour de l'année.
+  climatology_window_days: 15
+
+models:
+  chergui:
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  chergui:
+    +schema: reference

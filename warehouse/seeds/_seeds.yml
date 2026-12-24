@@ -1,0 +1,18 @@
+version: 2
+
+seeds:
+  - name: chergui_rule
+    description: >
+      Les seuils de la règle du Chergui, en une ligne. Les modifier ici puis relancer
+      `chergui transform` suffit à recalculer tous les verdicts.
+    config:
+      column_types:
+        min_anomaly_c: real
+        max_rh_min_pct: real
+        wind_from_min_deg: real
+        wind_from_max_deg: real
+  - name: known_chergui_events
+    description: Événements documentés que la règle doit retrouver (test de non-régression).
+    config:
+      column_types:
+        day: date

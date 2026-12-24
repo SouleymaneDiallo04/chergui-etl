@@ -1,225 +1,196 @@
-# chergui-etl : le Chergui en données
+# Chergui : prévoir le vent chaud du Maroc, de la donnée brute au bulletin
 
 [![CI](https://github.com/SouleymaneDiallo04/chergui-etl/actions/workflows/ci.yml/badge.svg)](https://github.com/SouleymaneDiallo04/chergui-etl/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
+![dbt](https://img.shields.io/badge/dbt-1.10-FF694B)
+![Airflow](https://img.shields.io/badge/Airflow-3.4-017CEE)
+![Kafka](https://img.shields.io/badge/Kafka-4.4%20KRaft-231F20)
+![MLflow](https://img.shields.io/badge/MLflow-3-0194E2)
 
-Un ETL qui récupère la météo quotidienne de **12 villes marocaines depuis 2015** (API publique Open-Meteo), la nettoie et la charge dans PostgreSQL. Il se relance sans jamais créer de doublon. Les données servent à repérer les **épisodes de Chergui**, ce vent d'est chaud et sec qui fait bondir le thermomètre sur la côte atlantique.
+Le **Chergui** est un vent d'est chaud et sec qui fait bondir le thermomètre sur la côte atlantique marocaine : le 11 août 2023, il a porté Agadir à un record national de chaleur. Cette plateforme le suit de bout en bout, pour 12 villes depuis 2015 :
 
-> Le 11 août 2023, Agadir a battu le record national de chaleur. Dans la base, ce jour-là : 48,1 °C, 6 % d'humidité, vent de nord-est. C'est 17,7 °C au-dessus de la normale d'août à Agadir. La vue `core.v_chergui_episodes` le retrouve sans qu'on le lui demande.
-
-## Ce que fait le projet
-
-- **Extraction :** appel de l'archive Open-Meteo (réanalyse ERA5) par ville et par année. Les erreurs passagères (429, 5xx) sont réessayées avec une attente croissante. Chaque réponse JSON est gardée telle quelle, sur disque et en base.
-- **Nettoyage :** typage, valeurs hors bornes physiques mises à vide, jours où tmin dépasse tmax, lignes vides, doublons. Chaque lot produit un rapport de qualité.
-- **Chargement idempotent :** clé unique `(ville, jour)` et `INSERT … ON CONFLICT DO UPDATE … WHERE … IS DISTINCT FROM`. Une ligne n'est réécrite que si une valeur a vraiment changé.
-- **Incrémental :** par défaut, chaque ville reprend au lendemain du dernier jour chargé.
-- **Journal des exécutions :** pour chaque lancement, le nombre d'appels, de jours reçus, insérés, mis à jour et inchangés, ou l'erreur.
-- **Analyse en SQL :** normale mensuelle par ville, jours de Chergui, épisodes consécutifs.
+1. elle **ingère** chaque jour la météo observée (réanalyse ERA5) et les prévisions d'Open-Meteo, ainsi qu'un flux temps réel par **Kafka** ;
+2. elle **modélise** les données dans un entrepôt **dbt** en étoile, avec un climat de référence par ville et par jour de l'année ;
+3. elle **prévoit** la probabilité d'un Chergui à J+1, J+2 et J+3 avec un modèle calibré, suivi dans **MLflow** et promu seulement s'il bat le modèle en place ;
+4. elle **vérifie** chaque prévision quand la vraie météo arrive, et surveille la **dérive** des données ;
+5. elle **rédige** un bulletin en français et en arabe avec **Mistral**, dont chaque chiffre est contrôlé contre la base ;
+6. elle **publie** le tout sur un tableau de bord, orchestré par **Airflow** en local ou par **GitHub Actions** dans le cloud.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    API["API Open-Meteo<br/>archive ERA5"] -->|"GET par ville et par année<br/>reprises sur 429 / 5xx"| EX["extract.py"]
-    EX -->|"JSON brut"| FILES[("data/raw/&lt;ville&gt;/*.json")]
-    EX --> TR["transform.py<br/>types, bornes, doublons"]
-    EX -->|"réponse brute"| RAW[("raw.weather_responses")]
-    TR -->|"COPY puis upsert"| CORE[("core.daily_weather")]
-    CORE --> V1["core.v_city_month_baseline"]
-    V1 --> V2["core.v_chergui_days"]
-    V2 --> V3["core.v_chergui_episodes"]
-    EX -. compteurs .-> RUNS[("ops.etl_runs")]
+    subgraph Sources
+        ERA5["Open-Meteo<br/>archive ERA5"]
+        FC["Open-Meteo<br/>prévisions J+7"]
+        CUR["Open-Meteo<br/>conditions actuelles"]
+    end
+
+    subgraph Ingestion
+        ETL["chergui run / forecast<br/>reprises, idempotent"]
+        PROD["Producteur Kafka"] --> TOPIC[["weather.current"]]
+        TOPIC --> CONS["Consommateur<br/>validation, DLQ"]
+    end
+
+    subgraph PostgreSQL
+        RAW[("raw · core · forecast")]
+        DBT["dbt : staging → intermediate → marts<br/>étoile, climat de référence, tests"]
+        MARTS[("marts")]
+    end
+
+    subgraph IA
+        TRAIN["Entraînement<br/>MLflow, porte de promotion"]
+        HUB[("Champion<br/>Hugging Face Hub")]
+        PRED["Prédiction J+1..J+3"]
+        DRIFT["Dérive (PSI)"]
+        LLM["Bulletin Mistral<br/>chiffres vérifiés"]
+    end
+
+    ERA5 & FC --> ETL --> RAW
+    CUR --> PROD
+    CONS --> RAW
+    CONS -- "Chergui en cours" --> ALERT[["chergui.alerts<br/>+ webhook"]]
+    RAW --> DBT --> MARTS
+    MARTS --> TRAIN --> HUB --> PRED --> RAW
+    MARTS --> DRIFT
+    MARTS --> LLM
+    MARTS --> APP["Tableau de bord<br/>Streamlit"]
 ```
 
-## Schéma des tables
-
-```mermaid
-erDiagram
-    CITIES ||--o{ DAILY_WEATHER : "a"
-    WEATHER_RESPONSES ||--o{ DAILY_WEATHER : "source de"
-    CITIES {
-        text city_slug PK
-        text name
-        text name_ar
-        text region
-        numeric lat
-        numeric lon
-        boolean coastal
-    }
-    DAILY_WEATHER {
-        text city_slug PK,FK
-        date day PK
-        real tmax_c
-        real tmin_c
-        real precip_mm
-        real wind_max_kmh
-        real wind_dir_deg
-        real rh_min_pct
-        real rh_mean_pct
-        bigint response_id FK
-        timestamptz loaded_at
-        timestamptz updated_at
-    }
-    WEATHER_RESPONSES {
-        bigint response_id PK
-        text city_slug
-        date request_start
-        date request_end
-        jsonb payload
-        char payload_sha256 UK
-        timestamptz first_fetched_at
-        timestamptz last_fetched_at
-    }
-    ETL_RUNS {
-        bigint run_id PK
-        text status
-        int api_calls
-        int rows_received
-        int rows_inserted
-        int rows_updated
-        int rows_unchanged
-        text error
-    }
-```
-
-Trois schémas séparent les rôles : `raw` (ce que l'API a renvoyé), `core` (données propres et vues) et `ops` (journal). La table brute garde la traçabilité : chaque jour propre pointe vers la réponse dont il vient.
-
-## Lancer le projet
-
-Prérequis : Docker. Python 3.12+ seulement pour lancer l'ETL hors conteneur.
-
-```bash
-git clone https://github.com/SouleymaneDiallo04/chergui-etl.git
-cd chergui-etl
-cp .env.example .env            # puis choisir un mot de passe dans .env
-docker compose up -d db         # PostgreSQL 16 sur localhost:5433
-
-# Tout dans Docker :
-docker compose --profile etl run --rm etl init-db
-docker compose --profile etl run --rm etl run            # 12 villes depuis 2015 : environ 4 minutes
-docker compose --profile etl run --rm etl episodes --top 10
-```
-
-Ou en local :
-
-```bash
-python -m venv .venv && source .venv/bin/activate   # Windows : .venv\Scripts\activate
-pip install -e ".[dev]"
-export $(grep -v '^#' .env | xargs)                 # charge DATABASE_URL
-chergui run                       # incrémental : reprend après le dernier jour chargé
-chergui run --city agadir --start 2023-08-01 --end 2023-08-31
-chergui run --full-refresh        # recharge tout l'historique
-chergui runs                      # journal des exécutions
-```
-
-## Relancer sans doublon
-
-Trois exécutions réelles à la suite, telles que les affiche `chergui runs` :
-
-| Exécution | Ce qui a été lancé | Appels API | Jours reçus | Insérés | Mis à jour | Inchangés |
-|---|---|---:|---:|---:|---:|---:|
-| 1 | `chergui run` (base vide) | 144 | 52 428 | 52 428 | 0 | 0 |
-| 2 | `chergui run` (incrémental) | 0 | 0 | 0 | 0 | 0 |
-| 3 | `chergui run --start 2026-01-01` (recharge forcée) | 12 | 4 212 | 0 | 0 | 4 212 |
-
-La troisième exécution relit une année entière : aucune ligne n'est dupliquée ni réécrite. Si l'archive corrige une valeur, seule cette ligne passe en « mis à jour », et son `updated_at` change ; un test d'intégration le vérifie.
-
-Côté brut, l'empreinte SHA-256 de chaque réponse est calculée sans le champ `generationtime_ms`, qui change à chaque appel. Une même réponse relue n'est donc pas stockée deux fois.
-
-## Détecter le Chergui
-
-Un jour compte comme jour de Chergui si les trois conditions sont réunies :
-
-| Condition | Seuil par défaut | Pourquoi |
+| Couche | Outil | Ce qu'il fait ici |
 |---|---|---|
-| Chaleur anormale | tmax ≥ médiane du mois pour la ville + 8 °C | 40 °C est banal à Marrakech en juillet, exceptionnel à Rabat en mai |
-| Air très sec | humidité relative minimale ≤ 20 % | le Chergui vient du désert |
-| Vent d'est | direction dominante entre 0° et 180° | il souffle des terres vers la mer |
+| Ingestion par lots | Python, requests, psycopg | archive ERA5 et prévisions, reprises sur 429 et 5xx, upsert qui ne réécrit que ce qui a changé |
+| Temps réel | Kafka 4.4 (KRaft), confluent-kafka | observations toutes les 15 minutes, file d'erreurs (DLQ), alerte quand le Chergui souffle |
+| Entrepôt | dbt 1.10 sur PostgreSQL 16 | schéma en étoile, climat de référence glissant, épisodes, vérification des prévisions, tests |
+| Modèle | scikit-learn, MLflow 3 | gradient boosting calibré, comparé à la climatologie et à la persistance |
+| Registre | MLflow et Hugging Face Hub | le champion n'est remplacé que s'il fait mieux sur la même période de test |
+| Surveillance | PSI, dbt | dérive des variables d'entrée, score des prévisions vérifiées |
+| IA générative | Mistral | bulletin bilingue, chaque nombre cité est contrôlé, repli sur un gabarit |
+| Orchestration | Airflow 3.4 ou GitHub Actions | une seule ligne de commande `chergui`, deux planificateurs |
+| Restitution | Streamlit, Altair | bulletin, carte du risque, historique 2015-2026, fiche du modèle |
 
-Les seuils vivent dans la table `core.chergui_rule` : on les ajuste par un simple `UPDATE`, sans toucher aux vues. Les jours consécutifs d'une même ville forment un épisode (méthode *gaps and islands*).
+## Ce que le modèle sait faire
 
-La règle est une heuristique, vérifiée sur un cas connu. À Agadir, elle retient les 11 et 12 août 2023 mais pas le 10, où il faisait déjà 45,7 °C : ce jour-là, le vent dominant venait du nord (350°), pas des terres.
+La cible : demain, après-demain ou dans trois jours, la ville connaîtra-t-elle un jour de Chergui ? La règle qui définit ce jour est écrite une seule fois, en SQL, dans l'entrepôt :
 
-## Exemples de requêtes
+- au moins **8 °C au-dessus de la normale** de cette ville pour ce jour de l'année (médiane 2015-2024, fenêtre de ±15 jours) ;
+- **humidité minimale sous 20 %** ;
+- **vent d'est**, entre 0 et 180°.
 
-Toutes les requêtes sont dans [`sql/queries.sql`](sql/queries.sql). Résultats sur les données chargées (2015-01-01 au 2026-12-17).
+Les seuils sont dans une table de référence : on les change sans toucher au code.
 
-**Les épisodes les plus marqués**
+Sur l'historique, la règle trouve **781 jours de Chergui en 472 épisodes**. Elle retrouve le record d'Agadir du 11 août 2023 : 48,1 °C, 6 % d'humidité, 17,8 °C au-dessus de la normale. Un test dbt échoue si ce jour n'est plus détecté.
 
-```sql
-SELECT city, start_day, end_day, n_days, peak_tmax_c, peak_anomaly_c, driest_rh_pct
-FROM core.v_chergui_episodes
-ORDER BY peak_anomaly_c DESC, n_days DESC
-LIMIT 10;
-```
+**Découpage dans le temps, sans fuite :** entraînement jusqu'à fin 2023, calibration et choix du modèle sur 2024, test sur 2025-2026. Le gradient boosting a été préféré à la régression logistique sur la période de calibration, pas sur le test.
 
-| Ville | Début | Fin | Jours | tmax max (°C) | Écart à la normale (°C) | HR min (%) |
-|---|---|---|---:|---:|---:|---:|
-| Dakhla | 2023-03-30 | 2023-04-01 | 3 | 41,9 | 19,4 | 5 |
-| Rabat | 2015-05-13 | 2015-05-13 | 1 | 41,6 | 18,9 | 11 |
-| Rabat | 2023-06-26 | 2023-06-26 | 1 | 43,0 | 18,7 | 7 |
-| Laâyoune | 2015-05-11 | 2015-05-15 | 5 | 44,3 | 18,1 | 4 |
-| Agadir | 2023-08-11 | 2023-08-12 | 2 | 48,1 | 17,7 | 6 |
-| Laâyoune | 2023-03-29 | 2023-03-31 | 3 | 40,7 | 17,2 | 5 |
-| Rabat | 2026-05-26 | 2026-05-26 | 1 | 39,9 | 17,2 | 9 |
-| Agadir | 2015-05-11 | 2015-05-14 | 4 | 42,6 | 17,1 | 6 |
-| Dakhla | 2023-10-03 | 2023-10-07 | 5 | 44,1 | 16,8 | 8 |
-| Dakhla | 2024-04-11 | 2024-04-14 | 4 | 40,0 | 16,7 | 6 |
+Résultats sur la période de test (135 jours de Chergui) :
 
-La vague de chaleur de mi-mai 2015 apparaît dans trois villes à la fois.
+| Horizon | Brier skill score | Persistance | PR-AUC | PR-AUC du hasard | ROC-AUC | Précision | Rappel |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| J+1 | **0,165** | 0,101 | **0,316** | 0,043 | 0,948 | 30 % | 55 % |
+| J+2 | **0,032** | −0,005 | 0,124 | 0,043 | 0,872 | 16 % | 24 % |
+| J+3 | **0,009** | −0,016 | 0,076 | 0,043 | 0,832 | 8 % | 46 % |
 
-**Quand le Chergui frappe-t-il ?** Les 785 jours détectés se concentrent au printemps et en octobre, pas au cœur de l'été : c'est là que l'écart à la normale est le plus fort.
+Le Brier skill score se lit par rapport à la climatologie : 0 veut dire « pas mieux que la fréquence habituelle ». À J+1, le modèle fait nettement mieux que la persistance (« demain sera comme aujourd'hui »). À J+3, il reste au-dessus de la persistance mais apporte peu : l'événement est rare (4 % des jours) et se prévoit mal à trois jours. Les seuils d'alerte sont choisis sur 2024, pour le meilleur F1.
 
-| Mois | jan | fév | mars | avr | mai | juin | juil | août | sept | oct | nov | déc |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Jours | 24 | 42 | 119 | 99 | 120 | 91 | 34 | 41 | 60 | 96 | 52 | 7 |
+Les variables qui comptent le plus : l'écart à la normale du jour, la latitude, le vent d'est, la température maximale et l'écart moyen dans la région.
 
-**Où ?** Les villes côtières dominent (Laâyoune 146 jours, Dakhla 142, Agadir 131), contre 2 à Errachidia : à la porte du désert, un air chaud et sec n'a rien d'anormal.
+**En production**, chaque prédiction est enregistrée avec ses variables d'entrée. Quand la vraie météo arrive, dbt la compare à la prévision (`fct_forecast_verification`, `mart_forecast_skill`) : le score réel du modèle se mesure jour après jour, pas seulement sur le test.
 
-## Qualité des données
+## Le bulletin rédigé par Mistral
 
-| Contrôle | Traitement |
-|---|---|
-| Valeur hors bornes physiques (ex. tmax hors de −25 à 55 °C) | mise à vide, la ligne reste ; compté dans le rapport |
-| tmin > tmax | les deux mises à vide : impossible de savoir laquelle est fausse |
-| Vent à 360° | ramené à 0° (même direction) |
-| Jour sans aucune mesure | ligne retirée |
-| Même jour deux fois | dernière version gardée |
-| Contraintes en base | `CHECK` sur chaque mesure : une erreur qui passerait le nettoyage serait refusée par PostgreSQL |
+Un LLM qui rédige un bulletin météo peut inventer un chiffre. Ici, il ne reçoit que les faits tirés de la base, en JSON : villes, probabilités, écarts à la normale, dates en français et en arabe. Avant publication :
 
-Sur les 52 428 jours chargés, aucune valeur n'a été écartée : l'archive ERA5 est propre. Les contrôles servent de filet si la source change.
+1. tous les nombres du texte sont extraits, chiffres arabes-indiens et virgule décimale compris ;
+2. chacun doit correspondre à un fait fourni, à l'arrondi près ;
+3. si un nombre n'existe pas dans les faits, le modèle reçoit la liste de ses erreurs et réécrit une fois ;
+4. s'il échoue encore, ou sans clé d'API, le bulletin est produit par un gabarit.
 
-## Tests
+La source du bulletin (`mistral` ou `modèle`) est enregistrée avec lui et affichée sur le tableau de bord.
+
+## Le flux temps réel
 
 ```bash
-pytest                                  # tests unitaires, sans réseau ni base
-TEST_DATABASE_URL=postgresql://… pytest # + tests d'intégration sur PostgreSQL
+docker compose --profile streaming up -d kafka
+chergui stream-produce --interval 900      # conditions actuelles des 12 villes, toutes les 15 min
+chergui stream-consume                     # validation, écriture, alerte
 ```
 
-19 tests, dont 5 d'intégration sur un vrai PostgreSQL, avec l'API simulée par une vraie réponse enregistrée (Agadir, août 2023) :
-- une relance ne crée aucun doublon ;
-- une valeur corrigée est mise à jour, pas dupliquée ;
-- les exécutions réussies et échouées sont journalisées ;
-- les migrations se rejouent sans erreur.
+- **Producteur idempotent :** une observation renvoyée après une coupure n'est pas dupliquée.
+- **Consommateur :** il valide chaque message et l'écrit en base, puis seulement valide son offset. Un message mal formé part dans `weather.current.dlq` avec la cause de l'erreur, sans bloquer le flux.
+- **Alerte :** quand une ville dépasse sa normale avec un air très sec et un vent d'est, un message part sur `chergui.alerts` et sur un webhook (Discord, Slack). Une même ville n'alerte pas plus d'une fois toutes les 6 heures.
 
-La CI GitHub Actions lance ruff, puis les tests sur Python 3.12 et 3.13 avec un service PostgreSQL, et construit l'image Docker.
+## Lancer la plateforme
+
+Prérequis : Docker et Python 3.12 ou plus.
+
+```bash
+git clone https://github.com/SouleymaneDiallo04/chergui-etl.git && cd chergui-etl
+cp .env.example .env                     # mot de passe, et au besoin MISTRAL_API_KEY
+docker compose up -d db                  # PostgreSQL 16 sur localhost:5433
+
+python -m venv .venv && source .venv/bin/activate   # Windows : .venv\Scripts\activate
+pip install -e ".[dev,train,stream]"
+export $(grep -v '^#' .env | xargs)
+
+chergui init-db
+chergui run                  # 12 villes depuis 2015 : environ 4 minutes, puis incrémental
+chergui forecast             # prévisions Open-Meteo à 7 jours
+chergui transform            # dbt build : modèles et tests
+chergui train                # entraîne, journalise dans MLflow, promeut si meilleur
+chergui predict              # probabilités J+1..J+3 du jour
+chergui transform --select "fct_chergui_outlook+"
+chergui bulletin             # bulletin en français et en arabe
+streamlit run dashboard/app.py
+```
+
+Autres commandes : `chergui monitor` (dérive), `chergui episodes` (plus forts épisodes), `chergui runs` (journal), `chergui model push|pull` (registre Hugging Face). `chergui --help` les liste toutes.
+
+**Avec Airflow** (image d'environ 3 Go) :
+
+```bash
+docker compose --profile airflow up -d   # http://localhost:8080, DAG chergui_daily
+```
+
+Le DAG enchaîne ingestion, entrepôt, réentraînement le lundi, prédiction, vérification, dérive et bulletin. Une tâche en échec déclenche l'alerte.
+
+## Déploiement gratuit dans le cloud
+
+| Élément | Service | Rôle |
+|---|---|---|
+| Base | Neon (PostgreSQL) | entrepôt complet ; le tableau de bord lit avec un rôle en lecture seule |
+| Planification | GitHub Actions | `daily.yml` chaque matin, `train.yml` chaque lundi, `deploy.yml` à chaque mise à jour |
+| Modèle | Hugging Face Hub | le champion et sa fiche, avec ses métriques |
+| Tableau de bord | Hugging Face Spaces | application Streamlit publique |
+| Documentation des données | GitHub Pages | `dbt docs` : lignage et description de chaque table |
+
+Secrets GitHub attendus : `DATABASE_URL`, `DATABASE_URL_READONLY`, `MISTRAL_API_KEY`, `HF_TOKEN`, et en option `CHERGUI_ALERT_WEBHOOK`. Variables : `CHERGUI_MODEL_REPO` et `CHERGUI_SPACE`. Aucun secret n'est dans le code ni dans l'historique. Le rôle en lecture seule se crée avec `scripts/create_readonly_role.sql`.
+
+## Qualité et tests
+
+- **dbt :** unicité et non-nullité des clés, bornes physiques, relations entre tables, fraîcheur de la source (avertissement à 9 jours, échec à 15), épisodes qui ne se chevauchent pas, détection du record d'Agadir.
+- **Python :** 50 tests, dont l'absence de fuite d'information dans les variables, le contrôle des chiffres du bulletin, la DLQ du flux et 5 tests d'intégration sur un vrai PostgreSQL.
+- **CI :** ruff, tests sur Python 3.12 et 3.13, chargement réel de 10 ans d'Agadir suivi de `dbt build`, chargement du DAG dans Airflow 3.4, construction de l'image Docker.
 
 ## Structure
 
 ```
-chergui/          extract.py · transform.py · load.py · pipeline.py · cli.py
-config/           cities.yaml : les 12 villes (nom arabe, région, côtière ou non)
-sql/              001_schema.sql · 002_views.sql · queries.sql
-tests/            tests unitaires et d'intégration, réponse API enregistrée
+chergui/            ingestion, flux Kafka, alertes, bulletin, ligne de commande
+chergui/ml/         variables, entraînement, évaluation, prédiction, dérive, registre
+warehouse/          projet dbt : staging, intermediate, marts, seeds, tests
+orchestration/      image et DAG Airflow, test du DAG
+dashboard/          application Streamlit, déployée telle quelle sur Spaces
+sql/                migrations PostgreSQL
+.github/workflows/  CI, pipeline quotidien, entraînement hebdomadaire, déploiement
 ```
 
 ## Limites
 
-- Les données sont une **réanalyse** (ERA5, maille d'environ 25 km), pas des relevés de stations : les records locaux peuvent différer de quelques degrés.
-- La direction « dominante » du vent est une moyenne journalière : un Chergui qui se lève l'après-midi peut passer inaperçu.
-- La normale mensuelle est calculée sur l'historique chargé (2015-2026), pas sur une normale climatique de 30 ans.
+- **Réanalyse, pas stations :** ERA5 a une maille d'environ 25 km. Les records locaux peuvent différer de quelques degrés ; le record officiel d'Agadir est de 50,4 °C à la station.
+- **Vent journalier moyen :** un Chergui qui se lève l'après-midi peut passer inaperçu dans la direction moyenne du jour.
+- **Prévoir à partir de prévisions :** le modèle est entraîné sur des observations, mais en production ses variables viennent des prévisions d'Open-Meteo, moins exactes. L'archive des prévisions passées était trop lacunaire (humidité et vent manquants) pour s'entraîner dessus. La vérification en production mesure cet écart.
+- **Événement rare :** 135 jours de Chergui sur la période de test, répartis inégalement entre les villes. Les scores par ville restent indicatifs.
 
 ## Sources et licence
 
-Données météo : [Open-Meteo](https://open-meteo.com/) (archive ERA5 de Copernicus), sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Code sous licence MIT.
+Données météo : [Open-Meteo](https://open-meteo.com/) (archive ERA5 de Copernicus et prévisions), sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Contour du Maroc : [Natural Earth](https://www.naturalearthdata.com/), domaine public. Code sous licence MIT.

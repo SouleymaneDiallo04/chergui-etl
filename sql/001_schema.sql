@@ -62,13 +62,3 @@ CREATE TABLE IF NOT EXISTS ops.etl_runs (
     quality_notes   text,
     error           text
 );
-
--- Seuils de la détection du Chergui, modifiables sans toucher aux vues.
-CREATE TABLE IF NOT EXISTS core.chergui_rule (
-    id                    boolean PRIMARY KEY DEFAULT true CHECK (id),
-    min_anomaly_c         real NOT NULL DEFAULT 8,    -- tmax au moins 8 °C au-dessus de la médiane du mois pour la ville
-    max_rh_min_pct        real NOT NULL DEFAULT 20,   -- air très sec
-    wind_from_min_deg     real NOT NULL DEFAULT 0,    -- vent venu du secteur est : nord-est à sud
-    wind_from_max_deg     real NOT NULL DEFAULT 180
-);
-INSERT INTO core.chergui_rule DEFAULT VALUES ON CONFLICT (id) DO NOTHING;

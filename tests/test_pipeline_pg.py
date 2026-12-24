@@ -78,5 +78,7 @@ def test_failed_run_is_journaled(pg_conn, agadir_payload):
 
 
 def test_migrations_are_replayable(pg_conn):
+    expected = sorted(p.name for p in SQL_DIR.glob("[0-9][0-9][0-9]_*.sql"))
     load.apply_migrations(pg_conn, SQL_DIR)
-    assert load.apply_migrations(pg_conn, SQL_DIR) == ["001_schema.sql", "002_views.sql"]
+    assert load.apply_migrations(pg_conn, SQL_DIR) == expected
+    assert expected[0] == "001_schema.sql" and len(expected) >= 5

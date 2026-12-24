@@ -6,3 +6,9 @@ data
 .ruff_cache
 **/__pycache__
 *.egg-info
+warehouse/target
+warehouse/logs
+warehouse/dbt_packages
+mlflow.db
+mlruns
+mlartifacts
