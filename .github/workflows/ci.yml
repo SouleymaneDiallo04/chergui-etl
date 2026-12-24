@@ -65,6 +65,8 @@ jobs:
   airflow:
     # Le DAG se charge dans Airflow 3.4 et son graphe est celui attendu (sans lancer les tâches).
     runs-on: ubuntu-latest
+    env:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

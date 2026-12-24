@@ -40,5 +40,10 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.isort]
+# `data` est le module local du tableau de bord, pas le dossier de données (absent du dépôt).
+known-first-party = ["chergui"]
+known-local-folder = ["data"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

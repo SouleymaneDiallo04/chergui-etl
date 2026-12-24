@@ -11,7 +11,7 @@ DAGS = Path(__file__).resolve().parents[1] / "dags"
 
 
 def _dag():
-    bag = DagBag(dag_folder=str(DAGS), include_examples=False)
+    bag = DagBag(dag_folder=str(DAGS))
     assert bag.import_errors == {}
     return bag.get_dag("chergui_daily")
 
